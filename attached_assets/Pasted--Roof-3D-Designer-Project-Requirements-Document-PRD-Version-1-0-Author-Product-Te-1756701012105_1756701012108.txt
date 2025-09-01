@@ -1,0 +1,271 @@
+# Roof 3D Designer — Project Requirements Document (PRD)
+
+**Version:** 1.0
+**Author:** Product Team / User
+**Date:** 25 Aug 2025
+
+---
+
+## 1. Executive summary
+
+Roof 3D Designer is a lightweight web application that allows users to quickly create an accurate 3D model of a building rooftop from either (A) a simple rectangle input (length × breadth × number of floors) or (B) a polygon drawn directly on a real-world satellite map. The model extrusion includes parapet walls and supports placing roof obstacles (AC units, vents, skylights, etc.). Users can edit side lengths, rotate and align the 3D model on the map, zoom farther than map tile resolution (visual blur beyond maximum zoom), and export/save the model.
+
+This PRD describes the scope, functional and non-functional requirements, user journeys, data model, acceptance criteria and an MVP roadmap.
+
+---
+
+## 2. Goals & success metrics
+
+**Goals**
+
+* Let field users create a reasonably accurate 3D rooftop model quickly with minimal inputs.
+* Use satellite imagery and map-traced outlines for real-world alignment and measurement.
+* Provide editable sides and height (via floors) with parapet walls automatically generated.
+* Allow placement and measurement of obstacles on the roof.
+* Export models (GLTF/OBJ) and save projects to the cloud.
+
+**Success metrics (first 3 months)**
+
+* Time to create a 3D rooftop model (MVP): < 3 minutes for a rectangle; < 5 minutes for a polygon.
+* Measurement accuracy (map-derived lengths) within ±1.5% for typical urban areas.
+* User satisfaction score (survey) ≥ 4/5.
+* 90% of rooftop models exported successfully as valid 3D files.
+
+---
+
+## 3. Scope
+
+**In scope (MVP)**
+
+* Rectangle / Square mode: manual length, breadth, and floors input; automatic extrusion with parapet walls.
+* Polygon mode: draw polygon by placing points on satellite map; automatic side length computation from map scale; edit side lengths after drawing.
+* Satellite map centered on user's current location with ability to pan/zoom and draw.
+* Allow rotating the 3D model to align with actual building orientation.
+* Parapet walls generated along polygon/rectangle perimeter with configurable height.
+* Place obstacles (rectangle/circle/polygon shapes) with measurements and snapping to roof surface.
+* Measurements shown on drawn polygon edges and obstacle dimensions.
+* Export 3D model (GLTF/OBJ) and JSON project data.
+
+**Out of scope (phase 1)**
+
+* Structural analysis, shadow simulation, solar optimization, or detailed BIM-level features.
+* Collaborative real-time multi-user editing (may schedule for later phases).
+
+---
+
+## 4. User personas
+
+* **Field Surveyor / Rooftop Installer** — needs fast on-site model creation with phone/tablet. Values speed and alignment with satellite imagery.
+* **Solar Designer / Estimator** — needs accurate roof shape and obstacle placement for planning panel layout.
+* **Architect / Designer (light use)** — imports exported geometry into other tools for further work.
+
+---
+
+## 5. User journeys / Major flows
+
+### 5.1 Rectangle / Square mode (fast entry)
+
+1. User selects `Rectangle` mode.
+2. App prompts for length (m), breadth (m), and number of floors (integer) or height per floor (if configured).
+3. App shows a 2D preview of rectangle and prompts to choose parapet height and wall thickness (optional).
+4. User places the rectangle on the satellite map and rotates it to match building orientation. (Pin + rotate handles.)
+5. User taps `Create 3D` → app extrudes the base upward by `floors × floorHeight` and generates parapet walls along perimeter.
+6. User can place obstacles and adjust side lengths if needed.
+7. Save / Export.
+
+### 5.2 Polygon mode (trace building)
+
+1. User selects `Polygon` mode.
+2. Map centers on user's current location (permission requested). Satellite imagery is shown.
+3. User traces building outline by placing ordered points on the map; lines measure live using map scale.
+4. App computes side lengths automatically from geographic coordinates and shows each side length on the edge.
+5. After completion, user may fine-tune side lengths numerically or drag points to adjust vertices.
+6. User sets number of floors/parapet height; app extrudes polygon upward and generates parapet walls.
+7. User rotates the 3D model if needed to match exact building angle, then places obstacles.
+8. Save / Export.
+
+---
+
+## 6. Functional requirements
+
+### 6.1 Map & drawing
+
+* FR1: Map displays satellite imagery and a scale (units: meters/feet).
+* FR2: Map must center on and optionally follow the user's current GPS location (permission-based).
+* FR3: Polygon drawing: points placed by tapping/clicking; lines automatically computed from geocoordinates; side lengths displayed on the edges while drawing and after.
+* FR4: Allow freehand trace (smoothed), or precise point-by-point vertex placement.
+* FR5: Allow vertex dragging to change polygon shape.
+* FR6: Allow numeric editing of each side length: when user edits length, app adjusts adjacent vertices while preserving polygon topology (simple proportional or constrained edit).
+* FR7: Map zoom: allow zoom beyond tile max; when zoom exceeds provider max zoom, the background should blur progressively to indicate lack of higher-res tiles but still allow drawing.
+
+### 6.2 Rectangle input
+
+* FR8: Rectangle mode accepts length & breadth and number of floors.
+* FR9: Rectangle rotation & placement on map via a drag handle; snapping/align to cardinal angles (optional).
+
+### 6.3 3D extrusion and parapet walls
+
+* FR10: Extrude base polygon/rectangle upward by height = floors × floorHeight (default floorHeight configurable).
+* FR11: Generate parapet walls along the perimeter. Parapet height and thickness adjustable. Parapet geometry sticks to each side and follows side measurements.
+* FR12: Extrusion must produce a watertight mesh suitable for export (GLTF/OBJ).
+
+### 6.4 Rotation & alignment
+
+* FR13: Allow rotation of the entire 3D model on the map (free rotation) so it matches the real building orientation.
+* FR14: Provide rotation snapping at 15° steps plus free rotation.
+
+### 6.5 Obstacles
+
+* FR15: Place obstacles (preset shapes: rectangle, circle, custom polygon) on the roof surface.
+* FR16: Obstacles have editable dimensions and can snap to roof edges or grid.
+* FR17: Obstacles remain attached to rooftop surface when model is rotated or moved.
+
+### 6.6 Measurements, units & labeling
+
+* FR18: Measurements shown on each polygon edge in chosen unit (meters by default).
+* FR19: Allow switching units (meters/feet) globally.
+* FR20: Allow toggling measurement labels on/off.
+
+### 6.7 Save, export & sharing
+
+* FR21: Save project to user account (project name, timestamp, geo-bounds, model).
+* FR22: Export model as GLTF and/or OBJ with embedded textures.
+* FR23: Export project JSON containing coordinates, side lengths, parapet settings, obstacles list.
+
+### 6.8 UX quality-of-life
+
+* FR24: Undo/redo stack for drawing and edits.
+* FR25: Snap-to-grid and snapping to nearby edges/vertices.
+* FR26: Contextual help tips for first-time users.
+
+---
+
+## 7. Non-functional requirements
+
+* NFR1: App must work on modern desktop and tablet browsers (Chrome, Firefox, Edge, Safari). Mobile web for phones optional for MVP.
+* NFR2: 3D canvas should render at ≥30 FPS for typical rooftop models (≤ 300 vertices).
+* NFR3: Maximum acceptable latency for map tile load and drawing feedback: ≤ 300 ms for user interactions in good network conditions.
+* NFR4: Handle up to 1000 saved projects per user (backend storage scalable).
+* NFR5: Measurement computations must be accurate for typical urban coordinates—use geodesic distance calculations for higher accuracy.
+* NFR6: Authentication & authorization using standard OAuth2 / JWT for user sessions.
+
+---
+
+## 8. Technical considerations & suggested stack
+
+**Frontend**
+
+* Framework: React (or Next.js)
+* Map: Mapbox GL JS or MapLibre GL with satellite tiles (or Google Maps if licensing OK).
+* 3D engine: Three.js (lightweight and integrates with map layers) or CesiumJS (if heavy geospatial features needed).
+* UI: Tailwind / component library for quick building.
+
+**Backend**
+
+* API: RESTful endpoints (Node.js/Express or Flask).
+* Data: Cloud storage (S3) for exported models, database (Postgres with PostGIS) for storing geo coordinates and projects.
+* Auth: Auth0 or custom OAuth2 implementation.
+
+**Geodesy & measurement**
+
+* Compute side lengths using geodesic calculations on WGS84 coordinates (rather than simple pixel distance), to ensure accuracy across latitudes.
+
+**Export**
+
+* GLTF exporter from Three.js or custom OBJ generator. Include metadata JSON.
+
+---
+
+## 9. Data model (high level)
+
+**Project**
+
+* id
+* userId
+* name
+* createdAt
+* updatedAt
+* mapCenter: {lat, lon, zoom}
+* roof: { type: 'rectangle'|'polygon', baseCoords: \[lat/lon pairs] OR {length, breadth, rotation}, floors, floorHeight, parapetHeight, parapetThickness }
+* obstacles: \[ {id, type, shapeCoords OR dimensions, height} ]
+* exportFiles: {gltfUrl, objUrl}
+
+---
+
+## 10. API endpoints (examples)
+
+* `POST /api/projects` — create project (body: project JSON)
+* `GET /api/projects/:id` — fetch project
+* `PUT /api/projects/:id` — update project
+* `POST /api/projects/:id/export` — generate and return export files
+* `GET /api/maps/tiles` — proxy for satellite tiles if needed
+
+---
+
+## 11. Acceptance criteria & test cases
+
+**AC - Rectangle mode**
+
+* Given a rectangle length 10m, breadth 8m, floors 2 (floorHeight 3m), when placed and extruded, the model height = 6m and parapet appears around perimeter.
+
+**AC - Polygon drawing**
+
+* Given a user traces 4 points around a rooftop on satellite imagery, edge lengths are computed and displayed; user can edit a side length numerically and the corresponding vertex updates.
+
+**AC - Map zoom / blur**
+
+* When user zooms beyond provider max zoom, the map imagery visually blurs but drawing and placement still work.
+
+**AC - Export**
+
+* Exported GLTF loads correctly in a 3D viewer and retains the roof base, parapet walls and obstacles in correct relative positions.
+
+---
+
+## 12. MVP roadmap (recommended)
+
+**Sprint 1 (2–3 weeks)**
+
+* Map integration, user geolocation, basic rectangle mode, rectangle placement & rotation, extrude with parapet, basic export (JSON).
+
+**Sprint 2 (2–3 weeks)**
+
+* Polygon drawing on map, geodesic measurement display, vertex editing, numeric side editing, undo/redo.
+
+**Sprint 3 (2–3 weeks)**
+
+* Obstacles placement, GLTF/OBJ export, save/load projects, unit switching, UI polish.
+
+**Sprint 4 (2–3 weeks)**
+
+* Performance tuning, more export options, further UX improvements, mobile optimization.
+
+---
+
+## 13. Risks & mitigation
+
+* **Map licensing costs** — Evaluate Mapbox vs Google Maps vs satellite tile providers; consider OpenAerialMap or commercial imagery depending on budget.
+* **Measurement inaccuracies** — Use geodesic formulas and test across latitudes; display expected accuracy to users.
+* **Performance on mobile** — Limit polygon vertex count, simplify meshes before export, use LOD techniques.
+
+---
+
+## 14. Future enhancements
+
+* Shadow / solar analysis with time-of-day simulation.
+* Automatic building footprint detection from satellite imagery (computer vision).
+* Real-time collaboration and multi-user editing.
+* Integration with SketchUp / CAD / PV design tools for solar layout automation.
+
+---
+
+## 15. Next steps
+
+1. Review and prioritize features with stakeholders.
+2. Choose map & satellite provider and confirm licensing/costs.
+3. Build wireframes and simple clickable prototype for rectangle & polygon flows.
+4. Start Sprint 1 (map + rectangle flow) and validate with a few field users.
+
+---
+
+*End of document.*

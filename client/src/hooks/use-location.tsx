@@ -52,7 +52,7 @@ export function useLocation(): LocationHook {
     setLoading(false);
   }, []);
 
-  const requestLocation = useCallback(() => {
+  const requestLocation = useCallback(async () => {
     if (!navigator.geolocation) {
       setError("Geolocation is not supported by this browser");
       return;
@@ -61,15 +61,30 @@ export function useLocation(): LocationHook {
     setLoading(true);
     setError(null);
 
-    navigator.geolocation.getCurrentPosition(
-      handleSuccess,
-      handleError,
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 300000, // 5 minutes
+    try {
+      // Request permission first
+      if ('permissions' in navigator) {
+        const permission = await navigator.permissions.query({name: 'geolocation'});
+        if (permission.state === 'denied') {
+          setError("Location access denied. Please enable location permissions in your browser settings.");
+          setLoading(false);
+          return;
+        }
       }
-    );
+
+      navigator.geolocation.getCurrentPosition(
+        handleSuccess,
+        handleError,
+        {
+          enableHighAccuracy: true,
+          timeout: 15000,
+          maximumAge: 60000, // 1 minute
+        }
+      );
+    } catch (error) {
+      setError("Failed to request location permission");
+      setLoading(false);
+    }
   }, [handleSuccess, handleError]);
 
   const watchLocation = useCallback(() => {

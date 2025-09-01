@@ -8,10 +8,14 @@ import {
   Square, 
   Circle, 
   Download,
-  Sun
+  Sun,
+  RotateCw,
+  Move3d
 } from "lucide-react";
 import type { Project } from "@shared/schema";
 import { convertUnits } from "@/lib/geodesic";
+import * as THREE from "three";
+import { generateRectangularRoof, generatePolygonalRoof, generateObstacleGeometry, exportToGLTF, exportToOBJ } from "@/lib/three-helpers";
 
 interface ViewportPanelProps {
   project: Project | null;
@@ -24,130 +28,228 @@ export default function ViewportPanel({
   units,
   onProjectUpdate,
 }: ViewportPanelProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const mountRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const animationIdRef = useRef<number | null>(null);
   const [selectedObstacle, setSelectedObstacle] = useState<string | null>(null);
   const [cameraView, setCameraView] = useState("perspective");
+  const [modelRotation, setModelRotation] = useState(0);
+  const [sceneInitialized, setSceneInitialized] = useState(false);
 
-  // Mock 3D rendering
+  // Initialize Three.js scene
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !project) return;
+    if (!mountRef.current || sceneInitialized) return;
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    try {
+      // Scene setup
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x263238);
+      sceneRef.current = scene;
 
-    // Clear canvas
-    ctx.fillStyle = "#263238";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // Camera setup
+      const camera = new THREE.PerspectiveCamera(
+        75,
+        mountRef.current.clientWidth / mountRef.current.clientHeight,
+        0.1,
+        1000
+      );
+      camera.position.set(15, 12, 15);
+      camera.lookAt(0, 0, 0);
+      cameraRef.current = camera;
 
-    // Draw grid
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
-    ctx.lineWidth = 1;
-    for (let i = 0; i < canvas.width; i += 20) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i, canvas.height);
-      ctx.stroke();
+      // Renderer setup
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(mountRef.current.clientWidth, mountRef.current.clientHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      rendererRef.current = renderer;
+      mountRef.current.appendChild(renderer.domElement);
+
+      // Lighting
+      const ambientLight = new THREE.AmbientLight(0x404040, 0.6);
+      scene.add(ambientLight);
+
+      const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      directionalLight.position.set(10, 10, 5);
+      directionalLight.castShadow = true;
+      directionalLight.shadow.mapSize.width = 2048;
+      directionalLight.shadow.mapSize.height = 2048;
+      scene.add(directionalLight);
+
+      // Grid helper
+      const gridHelper = new THREE.GridHelper(50, 50, 0x888888, 0x333333);
+      scene.add(gridHelper);
+
+      // Ground plane
+      const groundGeometry = new THREE.PlaneGeometry(100, 100);
+      const groundMaterial = new THREE.MeshLambertMaterial({ color: 0x555555 });
+      const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      setSceneInitialized(true);
+
+      // Animation loop
+      const animate = () => {
+        animationIdRef.current = requestAnimationFrame(animate);
+        
+        if (rendererRef.current && sceneRef.current && cameraRef.current) {
+          rendererRef.current.render(sceneRef.current, cameraRef.current);
+        }
+      };
+      animate();
+
+      // Handle window resize
+      const handleResize = () => {
+        if (mountRef.current && cameraRef.current && rendererRef.current) {
+          camera.aspect = mountRef.current.clientWidth / mountRef.current.clientHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(mountRef.current.clientWidth, mountRef.current.clientHeight);
+        }
+      };
+
+      window.addEventListener('resize', handleResize);
+
+      return () => {
+        window.removeEventListener('resize', handleResize);
+        if (animationIdRef.current) {
+          cancelAnimationFrame(animationIdRef.current);
+        }
+        if (renderer && mountRef.current?.contains(renderer.domElement)) {
+          mountRef.current.removeChild(renderer.domElement);
+        }
+        renderer.dispose();
+      };
+    } catch (error) {
+      console.error('Error initializing Three.js:', error);
     }
-    for (let i = 0; i < canvas.height; i += 20) {
-      ctx.beginPath();
-      ctx.moveTo(0, i);
-      ctx.lineTo(canvas.width, i);
-      ctx.stroke();
-    }
+  }, [sceneInitialized]);
 
-    // Draw building outline (mock 3D perspective)
-    const centerX = canvas.width / 2;
-    const centerY = canvas.height / 2;
-    const roofData = project.roofData;
+  // Update 3D model when project changes
+  useEffect(() => {
+    if (!sceneRef.current || !project || !sceneInitialized) return;
+
+    const scene = sceneRef.current;
     
-    if (roofData && project.roofType === "rectangle") {
-      const width = (roofData.length || 12.5) * 8; // Scale for display
-      const height = (roofData.breadth || 8.0) * 8;
-      const buildingHeight = (roofData.floors || 2) * (roofData.floorHeight || 3.0) * 3;
+    // Remove existing building models
+    const existingBuildings = scene.children.filter(child => 
+      child.userData.type === 'building' || child.userData.type === 'obstacle'
+    );
+    existingBuildings.forEach(building => scene.remove(building));
 
-      // Draw roof surface
-      ctx.fillStyle = "rgba(96, 125, 139, 0.3)";
-      ctx.strokeStyle = "#607D8B";
-      ctx.lineWidth = 2;
-      ctx.fillRect(centerX - width/2, centerY - height/2, width, height);
-      ctx.strokeRect(centerX - width/2, centerY - height/2, width, height);
+    try {
+      let roofModel;
+      const roofData = project.roofData;
+      const buildingHeight = (roofData.floors || 2) * (roofData.floorHeight || 3.0);
 
-      // Draw parapet walls
-      ctx.fillStyle = "rgba(84, 110, 122, 0.6)";
-      ctx.strokeStyle = "#546E7A";
-      ctx.lineWidth = 1;
-      
-      const parapetHeight = (roofData.parapetHeight || 0.9) * 10;
-      
-      // Front parapet
-      ctx.fillRect(centerX - width/2, centerY + height/2, width, parapetHeight);
-      ctx.strokeRect(centerX - width/2, centerY + height/2, width, parapetHeight);
-      
-      // Right parapet (3D effect)
-      ctx.fillRect(centerX + width/2, centerY - height/2, parapetHeight/2, height);
-      ctx.strokeRect(centerX + width/2, centerY - height/2, parapetHeight/2, height);
+      if (project.roofType === 'rectangle') {
+        roofModel = generateRectangularRoof(
+          roofData.length || 12.5,
+          roofData.breadth || 8.0,
+          buildingHeight,
+          roofData.parapetHeight || 0.9,
+          roofData.parapetThickness || 0.2
+        );
+      } else if (project.roofType === 'polygon' && roofData.baseCoords && roofData.baseCoords.length >= 3) {
+        // Convert lat/lon to local coordinates
+        const localCoords = roofData.baseCoords.map((coord, index) => ({
+          x: (coord.lon - roofData.baseCoords![0].lon) * 111319.9 * Math.cos(coord.lat * Math.PI / 180),
+          y: (coord.lat - roofData.baseCoords![0].lat) * 111319.9
+        }));
+        
+        roofModel = generatePolygonalRoof(
+          localCoords,
+          buildingHeight,
+          roofData.parapetHeight || 0.9,
+          roofData.parapetThickness || 0.2
+        );
+      }
 
-      // Draw obstacles
-      project.obstacles?.forEach((obstacle, index) => {
-        const obstacleX = centerX - width/2 + (obstacle.position?.x || 0.3) * width;
-        const obstacleY = centerY - height/2 + (obstacle.position?.y || 0.2) * height;
-        const obstacleWidth = (obstacle.dimensions?.width || 1.5) * 15;
-        const obstacleHeight = (obstacle.dimensions?.height || 1.0) * 15;
+      if (roofModel && roofModel.vertices.length > 0) {
+        // Create geometry from model data
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(roofModel.vertices, 3));
+        geometry.setAttribute('normal', new THREE.Float32BufferAttribute(roofModel.normals, 3));
+        geometry.setIndex(roofModel.faces);
+        geometry.computeBoundingSphere();
 
-        if (obstacle.type === "rectangle") {
-          ctx.fillStyle = obstacle.name.includes("AC") ? "rgba(255, 152, 0, 0.4)" : "rgba(33, 150, 243, 0.4)";
-          ctx.strokeStyle = obstacle.name.includes("AC") ? "#FF9800" : "#2196F3";
-        } else {
-          ctx.fillStyle = "rgba(76, 175, 80, 0.4)";
-          ctx.strokeStyle = "#4CAF50";
-        }
+        // Materials
+        const roofMaterial = new THREE.MeshLambertMaterial({ 
+          color: 0x607D8B,
+          side: THREE.DoubleSide
+        });
 
-        ctx.lineWidth = 2;
-        if (obstacle.type === "circle") {
-          ctx.beginPath();
-          ctx.arc(obstacleX, obstacleY, obstacleWidth/2, 0, 2 * Math.PI);
-          ctx.fill();
-          ctx.stroke();
-        } else {
-          ctx.fillRect(obstacleX, obstacleY, obstacleWidth, obstacleHeight);
-          ctx.strokeRect(obstacleX, obstacleY, obstacleWidth, obstacleHeight);
-        }
-      });
+        const buildingMesh = new THREE.Mesh(geometry, roofMaterial);
+        buildingMesh.castShadow = true;
+        buildingMesh.receiveShadow = true;
+        buildingMesh.userData.type = 'building';
+        buildingMesh.rotation.y = (roofData.rotation || 0) * Math.PI / 180 + (modelRotation * Math.PI / 180);
+        scene.add(buildingMesh);
 
-      // Draw measurements
-      ctx.fillStyle = "rgba(0, 0, 0, 0.8)";
-      ctx.font = "11px monospace";
-      ctx.textAlign = "center";
-      
-      // Length measurement
-      const lengthText = `${convertUnits(roofData.length || 12.5, "meters", units).toFixed(1)}${units === "meters" ? "m" : "ft"}`;
-      ctx.fillRect(centerX - 25, centerY - height/2 - 30, 50, 16);
-      ctx.fillStyle = "white";
-      ctx.fillText(lengthText, centerX, centerY - height/2 - 20);
-      
-      // Width measurement
-      ctx.save();
-      ctx.translate(centerX + width/2 + 30, centerY);
-      ctx.rotate(Math.PI / 2);
-      ctx.fillStyle = "rgba(0, 0, 0, 0.8)";
-      ctx.fillRect(-25, -8, 50, 16);
-      ctx.fillStyle = "white";
-      const widthText = `${convertUnits(roofData.breadth || 8.0, "meters", units).toFixed(1)}${units === "meters" ? "m" : "ft"}`;
-      ctx.fillText(widthText, 0, 4);
-      ctx.restore();
+        // Add obstacles
+        project.obstacles?.forEach((obstacle, index) => {
+          const obstacleGeometry = generateObstacleGeometry({
+            position: {
+              x: (obstacle.position?.x || 0.3) * (roofData.length || 12.5) - (roofData.length || 12.5) / 2,
+              y: (obstacle.position?.y || 0.2) * (roofData.breadth || 8.0) - (roofData.breadth || 8.0) / 2,
+              z: buildingHeight + (roofData.parapetHeight || 0.9)
+            },
+            dimensions: obstacle.dimensions || {},
+            type: obstacle.type
+          });
+
+          if (obstacleGeometry.vertices.length > 0) {
+            const obstacleBufferGeometry = new THREE.BufferGeometry();
+            obstacleBufferGeometry.setAttribute('position', new THREE.Float32BufferAttribute(obstacleGeometry.vertices, 3));
+            obstacleBufferGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(obstacleGeometry.normals, 3));
+            obstacleBufferGeometry.setIndex(obstacleGeometry.faces);
+
+            let obstacleMaterial;
+            if (obstacle.name.includes('AC')) {
+              obstacleMaterial = new THREE.MeshLambertMaterial({ color: 0xFF9800 });
+            } else if (obstacle.name.includes('Vent')) {
+              obstacleMaterial = new THREE.MeshLambertMaterial({ color: 0x4CAF50 });
+            } else {
+              obstacleMaterial = new THREE.MeshLambertMaterial({ color: 0x2196F3 });
+            }
+
+            const obstacleMesh = new THREE.Mesh(obstacleBufferGeometry, obstacleMaterial);
+            obstacleMesh.castShadow = true;
+            obstacleMesh.userData.type = 'obstacle';
+            obstacleMesh.userData.obstacleId = obstacle.id;
+            scene.add(obstacleMesh);
+          }
+        });
+      }
+    } catch (error) {
+      console.error('Error generating 3D model:', error);
     }
+  }, [project, modelRotation, sceneInitialized]);
 
-    // Add camera info
-    ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
-    ctx.font = "12px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(`Camera: ${cameraView} • Distance: 15m`, centerX, canvas.height - 20);
-
-  }, [project, units, cameraView]);
-
-  const convertValue = (value: number) => {
-    return convertUnits(value, "meters", units);
+  // Handle camera view changes
+  const handleCameraView = (view: string) => {
+    if (!cameraRef.current) return;
+    
+    const camera = cameraRef.current;
+    setCameraView(view);
+    
+    switch (view) {
+      case 'home':
+        camera.position.set(15, 12, 15);
+        camera.lookAt(0, 0, 0);
+        break;
+      case 'top':
+        camera.position.set(0, 25, 0);
+        camera.lookAt(0, 0, 0);
+        break;
+      case 'front':
+        camera.position.set(0, 5, 20);
+        camera.lookAt(0, 0, 0);
+        break;
+    }
   };
 
   const addObstacle = (type: "rectangle" | "circle") => {
@@ -170,8 +272,96 @@ export default function ViewportPanel({
   };
 
   const handleExport = (format: "gltf" | "obj" | "json") => {
-    // Mock export functionality
-    console.log(`Exporting as ${format}`);
+    if (!project || !sceneRef.current) return;
+    
+    try {
+      if (format === 'gltf') {
+        const obstacles = project.obstacles?.map(obstacle => ({
+          position: {
+            x: obstacle.position?.x || 0,
+            y: obstacle.position?.y || 0,
+            z: (project.roofData.floors || 2) * (project.roofData.floorHeight || 3.0)
+          },
+          dimensions: obstacle.dimensions || {},
+          type: obstacle.type as "rectangle" | "circle" | "polygon"
+        })) || [];
+        
+        const roofModel = project.roofType === 'rectangle' 
+          ? generateRectangularRoof(
+              project.roofData.length || 12.5,
+              project.roofData.breadth || 8.0,
+              (project.roofData.floors || 2) * (project.roofData.floorHeight || 3.0),
+              project.roofData.parapetHeight || 0.9,
+              project.roofData.parapetThickness || 0.2
+            )
+          : { vertices: [], faces: [], normals: [], uvs: [] };
+          
+        const gltfData = exportToGLTF(roofModel, obstacles);
+        
+        // Create download
+        const blob = new Blob([gltfData], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${project.name || 'roof-model'}.gltf`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        
+      } else if (format === 'obj') {
+        const obstacles = project.obstacles?.map(obstacle => ({
+          position: {
+            x: obstacle.position?.x || 0,
+            y: obstacle.position?.y || 0,
+            z: (project.roofData.floors || 2) * (project.roofData.floorHeight || 3.0)
+          },
+          dimensions: obstacle.dimensions || {},
+          type: obstacle.type as "rectangle" | "circle" | "polygon"
+        })) || [];
+        
+        const roofModel = project.roofType === 'rectangle' 
+          ? generateRectangularRoof(
+              project.roofData.length || 12.5,
+              project.roofData.breadth || 8.0,
+              (project.roofData.floors || 2) * (project.roofData.floorHeight || 3.0),
+              project.roofData.parapetHeight || 0.9,
+              project.roofData.parapetThickness || 0.2
+            )
+          : { vertices: [], faces: [], normals: [], uvs: [] };
+          
+        const objData = exportToOBJ(roofModel, obstacles);
+        
+        // Create download
+        const blob = new Blob([objData], { type: 'text/plain' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${project.name || 'roof-model'}.obj`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        
+      } else if (format === 'json') {
+        const projectData = JSON.stringify(project, null, 2);
+        const blob = new Blob([projectData], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${project.name || 'roof-project'}.json`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      }
+    } catch (error) {
+      console.error('Export failed:', error);
+    }
+  };
+
+  const convertValue = (value: number) => {
+    return convertUnits(value, "meters", units);
   };
 
   if (!project) {
@@ -187,7 +377,11 @@ export default function ViewportPanel({
 
   const totalArea = project.roofType === "rectangle" 
     ? (project.roofData.length || 0) * (project.roofData.breadth || 0)
-    : 100; // Mock for polygon
+    : project.roofData.baseCoords?.length ? 
+        Math.abs(project.roofData.baseCoords.reduce((sum, coord, i) => {
+          const j = (i + 1) % project.roofData.baseCoords!.length;
+          return sum + (coord.lat * project.roofData.baseCoords![j].lon - project.roofData.baseCoords![j].lat * coord.lon);
+        }, 0) * 0.5 * 111319.9 * 111319.9) : 0;
 
   const totalHeight = (project.roofData.floors || 2) * (project.roofData.floorHeight || 3.0) + (project.roofData.parapetHeight || 0.9);
 
@@ -197,11 +391,11 @@ export default function ViewportPanel({
       <Card className="absolute top-4 right-4 z-20 backdrop-blur-md bg-card/95 border-border/50 shadow-lg">
         <CardContent className="p-3">
           <div className="text-sm font-medium text-foreground mb-2">3D Controls</div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-4 gap-2">
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setCameraView("home")}
+              onClick={() => handleCameraView("home")}
               className="p-2"
               title="Reset View"
               data-testid="button-reset-view"
@@ -211,7 +405,7 @@ export default function ViewportPanel({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setCameraView("top")}
+              onClick={() => handleCameraView("top")}
               className="p-2"
               title="Top View"
               data-testid="button-top-view"
@@ -221,12 +415,22 @@ export default function ViewportPanel({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setCameraView("front")}
+              onClick={() => handleCameraView("front")}
               className="p-2"
               title="Front View"
               data-testid="button-front-view"
             >
               <Eye className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setModelRotation(modelRotation + 15)}
+              className="p-2"
+              title="Rotate Model"
+              data-testid="button-rotate-model"
+            >
+              <RotateCw className="h-4 w-4" />
             </Button>
           </div>
         </CardContent>
@@ -343,20 +547,23 @@ export default function ViewportPanel({
         </CardContent>
       </Card>
 
-      {/* 3D Viewport Canvas */}
-      <canvas
-        ref={canvasRef}
-        width={800}
-        height={600}
+      {/* 3D Viewport Mount Point */}
+      <div
+        ref={mountRef}
         className="w-full h-full"
-        style={{ width: "100%", height: "100%" }}
         data-testid="3d-viewport"
       />
 
       {/* Lighting Indicator */}
       <div className="absolute top-8 right-8 text-white/40 text-xs flex items-center">
         <Sun className="mr-1 h-3 w-3" />
-        Daylight Simulation
+        Realistic Lighting
+      </div>
+
+      {/* Model Status */}
+      <div className="absolute bottom-8 right-8 text-white/60 text-xs flex items-center">
+        <Move3d className="mr-1 h-3 w-3" />
+        Camera: {cameraView} • Rotation: {modelRotation}°
       </div>
     </div>
   );

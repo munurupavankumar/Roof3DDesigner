@@ -53,7 +53,7 @@ export class MemStorage implements IStorage {
       updatedAt: now,
       obstacles: insertProject.obstacles || [],
       exportFiles: null,
-    };
+    } as Project;
     this.projects.set(id, project);
     return project;
   }

@@ -210,7 +210,7 @@ export function getMapStyle(provider: "mapbox" | "google" | "osm", style: string
     },
   };
 
-  return styles[provider]?.[style] || styles[provider].satellite;
+  return styles[provider]?.[style as keyof typeof styles[typeof provider]] || styles[provider].satellite;
 }
 
 /**
